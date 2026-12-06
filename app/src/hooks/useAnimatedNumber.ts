@@ -8,13 +8,22 @@ const easeOut = (t: number) => 1 - Math.pow(1 - t, 4)
  * animation au premier rendu (la valeur initiale s'affiche telle quelle) ; une
  * nouvelle cible en cours de route repart de la valeur AFFICHEE (pas de saut).
  * Respecte prefers-reduced-motion (valeur finale immediate).
+ * `instant` : la cible s'affiche telle quelle, sans interpolation (valeur
+ * suivie au doigt) ; a la sortie de ce mode, l'animation repart de la
+ * derniere valeur affichee.
  */
-export function useAnimatedNumber(target: number, durationMs = 450): number {
+export function useAnimatedNumber(target: number, durationMs = 450, instant = false): number {
   const [value, setValue] = useState(target)
   const shownRef = useRef(target)
   const rafRef = useRef<number>()
 
   useEffect(() => {
+    if (instant) {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      shownRef.current = target
+      setValue(target)
+      return
+    }
     const from = shownRef.current
     if (from === target) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -34,7 +43,7 @@ export function useAnimatedNumber(target: number, durationMs = 450): number {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
     }
-  }, [target, durationMs])
+  }, [target, durationMs, instant])
 
-  return value
+  return instant ? target : value
 }

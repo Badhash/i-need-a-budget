@@ -18,6 +18,11 @@ interface AmountProps {
   size?: AmountSize
   /** Interpole la valeur (compteur) a chaque changement ; respecte le mouvement reduit. */
   animate?: boolean
+  /**
+   * Avec animate : affiche la valeur sans interpolation tant qu'il est vrai
+   * (montant suivi au doigt) ; le compteur repart ensuite de la valeur affichee.
+   */
+  instant?: boolean
   /** Centimes et symbole attenues (defaut : oui en taille hero). */
   subtleDecimals?: boolean
 }
@@ -51,7 +56,14 @@ function splitAmount(cents: number, signed: boolean): { main: string; rest: stri
   return { main, rest }
 }
 
-function AmountView({ cents, className, colored, signed, size, subtleDecimals }: Omit<AmountProps, 'animate'>) {
+function AmountView({
+  cents,
+  className,
+  colored,
+  signed,
+  size,
+  subtleDecimals,
+}: Omit<AmountProps, 'animate' | 'instant'>) {
   const subtle = subtleDecimals ?? size === 'hero'
   const classes = cn(
     'tnum',
@@ -72,12 +84,12 @@ function AmountView({ cents, className, colored, signed, size, subtleDecimals }:
   )
 }
 
-function AnimatedAmount(props: Omit<AmountProps, 'animate'>) {
-  const value = useAnimatedNumber(props.cents)
+function AnimatedAmount({ instant, ...props }: Omit<AmountProps, 'animate'>) {
+  const value = useAnimatedNumber(props.cents, undefined, instant)
   return <AmountView {...props} cents={value} />
 }
 
-export function Amount({ animate, ...props }: AmountProps) {
+export function Amount({ animate, instant, ...props }: AmountProps) {
   // Composant distinct : seuls les montants animes paient la boucle rAF.
-  return animate ? <AnimatedAmount {...props} /> : <AmountView {...props} />
+  return animate ? <AnimatedAmount {...props} instant={instant} /> : <AmountView {...props} />
 }

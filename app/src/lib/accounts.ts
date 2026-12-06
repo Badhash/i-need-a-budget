@@ -37,7 +37,7 @@ import {
 import { scheduleBudgetRefetch } from '@/lib/categorize'
 import { toast } from '@/lib/toast'
 import { enqueue, newTempId, registerRealId, resolveId } from '@/lib/mutationQueue'
-import { addMonths, currentMonth, monthOf, today } from '@/lib/format'
+import { addDays, addMonths, currentMonth, monthOf, today } from '@/lib/format'
 import type { AccountKind, Category, Transaction } from '@/types/domain'
 import { countsForBudget, offBudgetTransferGroups } from '../../../packages/engine/src/index'
 
@@ -361,6 +361,13 @@ export function inclusionEffectFromCaches(
 export interface AccountStats {
   /** Soldes echantillonnes du plus ancien au plus recent (dernier = solde actuel). */
   series: number[]
+  /**
+   * Solde en fin de journee, jour par jour, de `dailyFrom` a aujourd'hui
+   * (dernier = solde actuel) : courbe explorable au doigt ou a la souris.
+   */
+  daily: number[]
+  /** Date du premier point de `daily` : 6 mois en arriere, ou la premiere operation si plus recente. */
+  dailyFrom: string
   /** Date de la derniere operation passee (<= aujourd'hui), null si aucune. */
   lastActivity: string | null
   /** Variation du solde depuis le 1er du mois courant. */
@@ -393,12 +400,15 @@ export function sparkSampleDates(now: string = today()): string[] {
 }
 
 /**
- * Soldes de chaque compte sur les 6 derniers mois, un point par mois AU MEME
- * JOUR que la date du jour (un compte courant oscille avec le salaire : a
- * phase constante, la courbe montre la tendance, pas le cycle mensuel), plus
- * aujourd'hui. Calcul A REBOURS depuis le solde serveur : solde(d) = solde -
- * operations posterieures a d. Aucune lecture reseau : tout vient du cache
- * des transactions.
+ * Soldes de chaque compte sur les 6 derniers mois, calcules A REBOURS depuis
+ * le solde serveur : solde(d) = solde - operations posterieures a d. Aucune
+ * lecture reseau : tout vient du cache des transactions.
+ * - `series` : un point par mois AU MEME JOUR que la date du jour, plus
+ *   aujourd'hui (mini-courbes : un compte courant oscille avec le salaire, a
+ *   phase constante la courbe montre la tendance, pas le cycle mensuel) ;
+ * - `daily` : un point par jour (courbe explorable), qui demarre a la premiere
+ *   operation du compte quand elle a moins de 6 mois (pas de faux zero avant
+ *   l'ouverture).
  */
 export function computeAccountStats(
   accounts: AccountWithBalance[],
@@ -406,7 +416,11 @@ export function computeAccountStats(
   now: string = today(),
 ): Map<string, AccountStats> {
   const samples = sparkSampleDates(now)
+  const first = samples[0]!
   const monthStart = `${monthOf(now)}-01`
+  const dayCount = daysBetween(first, now) + 1
+  const days = Array.from({ length: dayCount }, (_, i) => addDays(first, i))
+  const sampleIdx = samples.map((d) => daysBetween(first, d))
 
   const byAccount = new Map<string, Transaction[]>()
   for (const t of transactions) {
@@ -418,18 +432,23 @@ export function computeAccountStats(
   const out = new Map<string, AccountStats>()
   for (const account of accounts) {
     const own = (byAccount.get(account.id) ?? []).slice().sort(byDateDesc)
-    const series = new Array<number>(samples.length)
+    const full = new Array<number>(dayCount)
     let after = 0
     let idx = 0
-    for (let i = samples.length - 1; i >= 0; i--) {
-      while (idx < own.length && own[idx]!.date > samples[i]!) {
+    for (let i = dayCount - 1; i >= 0; i--) {
+      while (idx < own.length && own[idx]!.date > days[i]!) {
         after += own[idx]!.amount
         idx += 1
       }
-      series[i] = account.balance - after
+      full[i] = account.balance - after
     }
     // Le dernier point est le solde affiche (operations futures comprises).
-    series[series.length - 1] = account.balance
+    full[dayCount - 1] = account.balance
+    const series = sampleIdx.map((i) => full[i]!)
+    // Premiere operation (liste triee du plus recent au plus ancien) : la
+    // courbe journaliere demarre ce jour-la, avec au moins deux points.
+    const oldest = own.length > 0 ? own[own.length - 1]!.date : first
+    const offset = Math.min(Math.max(0, daysBetween(first, oldest)), dayCount - 2)
     let lastActivity: string | null = null
     let monthChange = 0
     for (const t of own) {
@@ -437,7 +456,13 @@ export function computeAccountStats(
       if (lastActivity === null) lastActivity = t.date
       if (t.date >= monthStart) monthChange += t.amount
     }
-    out.set(account.id, { series, lastActivity, monthChange })
+    out.set(account.id, {
+      series,
+      daily: full.slice(offset),
+      dailyFrom: days[offset]!,
+      lastActivity,
+      monthChange,
+    })
   }
   return out
 }

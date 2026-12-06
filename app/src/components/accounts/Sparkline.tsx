@@ -4,25 +4,33 @@ import { cn } from '@/lib/utils'
 export type SparklineTone = 'accent' | 'aura' | 'danger' | 'neutral'
 
 // Couleurs en style CSS (les attributs SVG ne resolvent pas var()).
-const COLORS: Record<SparklineTone, string> = {
-  accent: 'rgb(var(--accent))',
-  aura: 'rgb(var(--aura-2))',
-  danger: 'rgb(var(--danger))',
-  neutral: 'rgb(var(--soft))',
+const TONE_VARS: Record<SparklineTone, string> = {
+  accent: '--accent',
+  aura: '--aura-2',
+  danger: '--danger',
+  neutral: '--soft',
 }
 
-const W = 100
-const H = 32
+/** Couleur CSS d'un ton, opacite optionnelle. */
+export function toneColor(tone: SparklineTone, alpha?: number): string {
+  return alpha === undefined ? `rgb(var(${TONE_VARS[tone]}))` : `rgb(var(${TONE_VARS[tone]}) / ${alpha})`
+}
+
+/** Repere SVG des courbes (etire a la taille du conteneur). */
+export const SPARK_W = 100
+export const SPARK_H = 32
+const W = SPARK_W
+const H = SPARK_H
 const PAD = 3
 
-type Point = [number, number]
+export type Point = [number, number]
 
 /**
  * Trace lisse sans depassement (interpolation monotone de Fritsch-Carlson,
  * comme curveMonotoneX de d3) : une courbe de solde ne doit jamais inventer un
  * creux ou un pic qui n'existe pas.
  */
-function monotonePath(pts: Point[]): string {
+export function monotonePath(pts: Point[]): string {
   const n = pts.length
   if (n === 0) return ''
   if (n === 1) return `M${pts[0]![0]},${pts[0]![1]}`
@@ -55,6 +63,17 @@ function monotonePath(pts: Point[]): string {
   return d
 }
 
+/** Points de la courbe dans le repere SVG (valeur min en bas, max en haut). */
+export function sparkPoints(values: number[]): Point[] {
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const span = max - min
+  return values.map((v, i) => [
+    (i / (values.length - 1)) * W,
+    span === 0 ? H / 2 : PAD + (1 - (v - min) / span) * (H - 2 * PAD),
+  ])
+}
+
 interface SparklineProps {
   values: number[]
   tone?: SparklineTone
@@ -81,15 +100,9 @@ export function Sparkline({
 }: SparklineProps) {
   const id = useId().replace(/:/g, '')
   if (values.length < 2) return <div aria-hidden className={className} />
-  const min = Math.min(...values)
-  const max = Math.max(...values)
-  const span = max - min
-  const pts: Point[] = values.map((v, i) => [
-    (i / (values.length - 1)) * W,
-    span === 0 ? H / 2 : PAD + (1 - (v - min) / span) * (H - 2 * PAD),
-  ])
+  const pts = sparkPoints(values)
   const line = monotonePath(pts)
-  const color = COLORS[tone]
+  const color = toneColor(tone)
   const last = pts[pts.length - 1]!
 
   return (

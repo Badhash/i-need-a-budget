@@ -258,6 +258,13 @@ export function monthOf(date: string): string {
   return date.slice(0, 7)
 }
 
+/** addDays('2026-07-31', 1) -> '2026-08-01' (UTC : une date seule ne glisse jamais d'un jour). */
+export function addDays(date: string, delta: number): string {
+  const d = new Date(`${date}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + delta)
+  return d.toISOString().slice(0, 10)
+}
+
 /** addMonths('2026-07', -1) -> '2026-06' */
 export function addMonths(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number)

@@ -1,7 +1,7 @@
 // Cartes de compte : ligne compacte (mobile, ouvre la feuille d'actions),
 // tuile riche (desktop, actions en ligne) et ligne de compte cloture.
 
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import {
   Archive,
   ArchiveRestore,
@@ -30,6 +30,7 @@ import {
 import { fmtEUR } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { KIND_META, KindPill, fmtLastActivity } from './accountKinds'
+import { BalanceChart, fmtScrubDate, useBalanceScrub } from './BalanceChart'
 import { Sparkline } from './Sparkline'
 
 export type LinkStatus = BankConnection['status']
@@ -266,25 +267,56 @@ export function AccountTile({ account, stats, link, flags, actions }: CardProps)
         </div>
       </div>
 
-      <div className="mt-6 flex items-end justify-between gap-6">
-        <div className="min-w-0">
-          <Amount cents={account.balance} size="xl" animate className={cn('block', balanceClass(account.balance))} />
-          <p className="mt-1 text-[12.5px] text-soft">
-            {pending
+      <TileBalance account={account} stats={stats} pending={pending} />
+    </div>
+  )
+}
+
+/**
+ * Solde de la tuile desktop et sa courbe jour par jour : le survol de la
+ * courbe affiche le solde et la date du jour pointe, un clic ouvre les
+ * transactions du compte (comme le reste de la tuile).
+ */
+function TileBalance({
+  account,
+  stats,
+  pending,
+}: {
+  account: AccountWithBalance
+  stats: AccountStats | undefined
+  pending: boolean
+}) {
+  const navigate = useNavigate()
+  const scrub = useBalanceScrub(stats)
+  const scrubbing = scrub.value !== null && scrub.date !== null
+  const shown = scrub.value ?? account.balance
+  return (
+    <div className="mt-6 flex items-end justify-between gap-6">
+      <div className="min-w-0">
+        <Amount cents={shown} size="xl" animate instant={scrubbing} className={cn('block', balanceClass(shown))} />
+        <p className="mt-1 truncate text-[12.5px] text-soft">
+          {scrubbing
+            ? fmtScrubDate(scrub.date!)
+            : pending
               ? 'Création en cours…'
               : stats?.lastActivity
                 ? `Dernière opération : ${fmtLastActivity(stats.lastActivity).toLowerCase()}`
                 : 'Aucune opération'}
-          </p>
-        </div>
-        {stats && (
-          <Sparkline
-            values={stats.series}
-            tone={trendTone(account)}
-            className="mb-1.5 h-12 w-[42%] max-w-[180px] shrink-0"
-          />
-        )}
+        </p>
       </div>
+      {stats && (
+        <BalanceChart
+          values={stats.daily}
+          index={scrub.index}
+          onScrub={scrub.onScrub}
+          tone={trendTone(account)}
+          onActivate={
+            pending ? undefined : () => void navigate({ to: '/transactions', search: { compte: account.id } })
+          }
+          // Au-dessus du lien etire de la tuile : la courbe recoit le survol.
+          className="z-10 h-16 w-[42%] max-w-[200px] shrink-0 py-2"
+        />
+      )}
     </div>
   )
 }

@@ -29,7 +29,6 @@ import {
   inclusionEffectFromCaches,
   latestAccountId,
   openingIncomeCategory,
-  sparkSampleDates,
   useAdjustBalance,
   useDeleteAccount,
   useSetAccountFlags,
@@ -37,7 +36,7 @@ import {
   type AccountStats,
 } from '@/lib/accounts'
 import { useAccountsList, useCategoriesList, useTransactions, type AccountWithBalance } from '@/lib/data'
-import { fmtDateShort, fmtEUR, fmtEURSigned } from '@/lib/format'
+import { fmtDateShort, fmtEUR, fmtEURSigned, today } from '@/lib/format'
 import { isTempId } from '@/lib/mutationQueue'
 import { toast } from '@/lib/toast'
 import { haptic } from '@/lib/haptics'
@@ -67,7 +66,7 @@ import {
 } from './AccountFields'
 import { balanceClass, LinkBadge, type AccountActions, type LinkStatus, type SheetView } from './AccountCard'
 import { KIND_META, KindPill, fmtLastActivity, quoted } from './accountKinds'
-import { Sparkline } from './Sparkline'
+import { BalanceChart, fmtScrubDate, fmtScrubDelta, useBalanceScrub } from './BalanceChart'
 import { SwitchTrack } from './Switch'
 
 export interface SheetTarget {
@@ -339,6 +338,88 @@ function useTransactionCount(accountId: string): number {
 }
 
 // ---------------------------------------------------------------------------
+// Carte du solde : courbe explorable au doigt (mobile) ou a la souris
+// ---------------------------------------------------------------------------
+
+/**
+ * Solde du compte et sa courbe jour par jour. Glisser sur la courbe remonte le
+ * temps : le montant suit le doigt sans interpolation, la date et l'ecart avec
+ * aujourd'hui remplacent le libelle ; au relachement, le compteur revient en
+ * douceur au solde actuel.
+ */
+function BalanceHero({
+  account,
+  stats,
+  link,
+  pending,
+  closed,
+}: {
+  account: AccountWithBalance
+  stats: AccountStats | undefined
+  link: LinkStatus | undefined
+  pending: boolean
+  closed: boolean
+}) {
+  const scrub = useBalanceScrub(stats)
+  const scrubbing = scrub.value !== null && scrub.date !== null
+  const shown = scrub.value ?? account.balance
+  const now = today()
+  const pastDay = scrubbing && scrub.date !== now
+
+  return (
+    <div className="relative isolate overflow-hidden rounded-2xl border border-edge bg-surface p-4 shadow-card">
+      <Aura tone={account.balance < 0 ? 'danger' : account.onBudget ? 'accent' : 'neutral'} intensity="soft" />
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="label-caps truncate">{scrubbing ? fmtScrubDate(scrub.date!, now) : 'Solde'}</p>
+          <Amount
+            cents={shown}
+            size="xl"
+            animate
+            instant={scrubbing}
+            className={cn('mt-0.5 block', balanceClass(shown))}
+          />
+          <p className="mt-1 truncate text-[12.5px] text-soft">
+            {pastDay
+              ? fmtScrubDelta(shown, account.balance)
+              : pending
+                ? 'Création en cours…'
+                : stats?.lastActivity
+                  ? `Dernière opération : ${fmtLastActivity(stats.lastActivity).toLowerCase()}`
+                  : 'Aucune opération'}
+          </p>
+        </div>
+        <div className="flex flex-col items-end gap-1.5 pt-0.5">
+          <Badge variant={closed ? 'outline' : account.onBudget ? 'accent' : 'neutral'} size="sm">
+            {closed ? 'Clôturé' : account.onBudget ? 'Budget' : 'Suivi'}
+          </Badge>
+          <LinkBadge status={link} />
+        </div>
+      </div>
+      {stats && (
+        <>
+          <BalanceChart
+            values={stats.daily}
+            index={scrub.index}
+            onScrub={scrub.onScrub}
+            tone={account.onBudget ? 'accent' : 'aura'}
+            lockScroll
+            strokeWidth={2.25}
+            // Zone de toucher elargie aux bords de la carte : le doigt peut
+            // viser le premier et le dernier jour sans sortir de la courbe.
+            className="-mx-4 mt-3 h-24 px-4 py-2"
+          />
+          <div className="mt-1 flex justify-between text-[12px] text-soft">
+            <span>{fmtDateShort(stats.dailyFrom)}</span>
+            <span>Aujourd'hui</span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Vue « menu » : details + actions (mobile)
 // ---------------------------------------------------------------------------
 
@@ -365,7 +446,6 @@ function MenuView({
   const meta = KIND_META[account.kind]
   const pending = isTempId(account.id)
   const closed = account.closed === true
-  const firstSample = sparkSampleDates()[0]!
 
   return (
     <>
@@ -382,46 +462,7 @@ function MenuView({
       </DialogHeader>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-5">
-        <div className="relative isolate overflow-hidden rounded-2xl border border-edge bg-surface p-4 shadow-card">
-          <Aura tone={account.balance < 0 ? 'danger' : account.onBudget ? 'accent' : 'neutral'} intensity="soft" />
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="label-caps">Solde</p>
-              <Amount
-                cents={account.balance}
-                size="xl"
-                animate
-                className={cn('mt-0.5 block', balanceClass(account.balance))}
-              />
-              <p className="mt-1 text-[12.5px] text-soft">
-                {pending
-                  ? 'Création en cours…'
-                  : stats?.lastActivity
-                    ? `Dernière opération : ${fmtLastActivity(stats.lastActivity).toLowerCase()}`
-                    : 'Aucune opération'}
-              </p>
-            </div>
-            <div className="flex flex-col items-end gap-1.5 pt-0.5">
-              <Badge variant={closed ? 'outline' : account.onBudget ? 'accent' : 'neutral'} size="sm">
-                {closed ? 'Clôturé' : account.onBudget ? 'Budget' : 'Suivi'}
-              </Badge>
-              <LinkBadge status={link} />
-            </div>
-          </div>
-          {stats && (
-            <>
-              <Sparkline
-                values={stats.series}
-                tone={account.onBudget ? 'accent' : 'aura'}
-                className="mt-4 h-16 w-full"
-              />
-              <div className="mt-2 flex justify-between text-[12px] text-soft">
-                <span>{fmtDateShort(firstSample)}</span>
-                <span>Aujourd'hui</span>
-              </div>
-            </>
-          )}
-        </div>
+        <BalanceHero account={account} stats={stats} link={link} pending={pending} closed={closed} />
 
         <div className="divide-y divide-line/60 overflow-hidden rounded-2xl border border-edge bg-surface shadow-card">
           <ActionRow
